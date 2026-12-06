@@ -1,50 +1,32 @@
-# Collaborative Tooling — G2 Assignment
+# Collaborative Tooling — Varun Saint Ange (`varsa7777`)
 
-Student repository for the EPITA **Collaborative Tooling** course.
+Repository for the EPITA **Collaborative Tooling** course, integrating Git Flow, Commitlint/Husky, GitHub Actions CI/CD, Renovate Bot, and Semantic Release.
 
 **Student:** Varun Saint Ange  
-**Class:** G2  
+**GitHub:** `@varsa7777`  
+**Group:** G2  
 
 ---
 
-## What this repository contains
+## Repository Highlights
 
-1. **Git Flow & Quality Hooks:**
-   - Pre-commit and commit-msg enforcement using **Husky** and **Commitlint** (`@commitlint/config-conventional`).
-   - Code formatting checked with **Prettier** and linted with **ESLint**.
-   - TypeScript compilation and testing with **Jest** + coverage reports.
-
-2. **GitHub Actions CI/CD Pipeline:**
-   - `.github/workflows/ci.yml`: Runs on push and PRs (`quality`, `build-and-test`, `deploy`, and `release`).
-   - Architecture, trade-offs, and scenario answers documented in [`docs/pipeline-design.md`](./docs/pipeline-design.md).
-
-3. **Automated Dependency Management:**
-   - Configured **Renovate Bot** (`renovate.json` and `.github/workflows/renovate.yml`) with automated schedule, PR groupings, and Dependency Dashboard.
-
-4. **Semantic Release:**
-   - Automated semantic versioning and release notes using `.releaserc.json` and GitHub Actions.
+- **Conventional Commits & Git Hooks:** Enforced locally via `husky` (`.husky/commit-msg`) and `commitlint.config.js`.
+- **CI/CD Pipeline (`.github/workflows/ci.yml`):**
+  - `Code Quality`: Prettier formatting + ESLint checks
+  - `Build & test`: TypeScript build + Jest unit tests with coverage artifact
+  - `Release`: Automated versioning, `CHANGELOG.md`, and GitHub Releases via `semantic-release` (Node 26)
+  - `Deploy`: Production build & deployment step on `main`
+- **Dependency Automation:** `renovate.json` + `.github/workflows/renovate.yml` with grouped minor/patch updates, automerge for safe devDeps, and `needs-review` gating for major updates.
+- **Pipeline Design Document:** [`docs/pipeline-design.md`](./docs/pipeline-design.md) (architecture diagram, design trade-offs, and 5 real-world scenarios, referencing `lab8-pygame` & TypeScript workflows).
 
 ---
 
-## Local Development
+## Local Commands
 
 ```bash
-# Install dependencies
-npm ci
-
-# Run formatting check
-npm run format:check
-
-# Run linter
-npm run lint
-
-# Build TypeScript
-npm run build
-
-# Run unit tests with coverage
-npm test
+npm ci                # Install dependencies
+npm run format:check  # Verify Prettier formatting
+npm run lint          # Run ESLint
+npm run build         # Compile TypeScript
+npm test              # Run Jest with coverage (Linux/CI)
 ```
-
-## Useful Links
-- [Pipeline Architecture & Decision Rationale](./docs/pipeline-design.md)
-- [Branching Rules](./BranchRules.md)
