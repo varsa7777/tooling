@@ -1,108 +1,80 @@
-# Pipeline Design Challenge — Online Booking Platform
+# CI/CD Pipeline Architecture — Lab8 Simulation & Collaborative Tooling
 
-**Course:** Collaborative Tooling  
-**Author:** Varun Saint Ange  
-**Date:** November 2026  
+**Course:** Collaborative Tooling (EPITA G2)  
+**Author:** Varun Saint Ange (`varsa7777`)  
+**Date:** December 2026  
 
 ---
 
 ## 1. Pipeline Architecture
 
-Here is the general execution flow for our CI/CD pipeline:
+The diagram below outlines the end-to-end automated workflow designed for continuous integration, dependency hygiene, and automated semantic releases (inspired by my `lab8-pygame` Boids simulation and Node/TypeScript tooling setup):
 
 ```mermaid
-flowchart TD
-    A["Push or Pull Request"] --> B{"Is there a newer commit running?"}
-    B -- Yes --> C["Cancel older run"]
-    B -- No --> D["Start Pipeline"]
+flowchart LR
+    A["Git Event\n(Push / PR)"] --> B["Concurrency Guard\n(Cancel stale PR runs)"]
+    B --> C["Quality Gate\nPrettier + ESLint"]
+    B --> D["Build & Test Gate\nCompile + Jest Coverage"]
 
-    subgraph Parallel Stage
-        D --> E["Job: Lint & Formatting\n(ESLint + Prettier)"]
-        D --> F["Job: Unit & Integration Tests\n(Jest + PostgreSQL Service)"]
-    end
+    C --> E{"Branch Check"}
+    D --> E
 
-    E --> G["Job: Build & Docker Image"]
-    F --> G
-
-    G --> H{"Target Branch & Event?"}
-    H -- "Push to develop" --> I["Deploy to Staging"]
-    H -- "Push to main" --> J["Deploy to Production\n(Manual approval gate)"]
-    H -- "Pull Request" --> K["Pipeline Finished\n(No deployment on PR)"]
+    E -- "Pull Request" --> F["PR Status Ready\n(Merge allowed)"]
+    E -- "Push to main" --> G["Release Job (Node 26)\nSemantic Release + Changelog"]
+    E -- "Push to main" --> H["Deploy Job\nProduction Packaging"]
 ```
 
-### Stage Breakdown
-- **Triggers:** Pull requests target `develop` and `main`. Pushes happen on `develop` (when features merge) and `main` (when releases go out).
-- **Parallel Checks:** As soon as code is pushed, linting/formatting and automated tests start at the same time on separate runners.
-- **Build Stage:** Runs only after both quality checks and tests pass completely.
-- **Deployments:** Staging deploys automatically on `develop`. Production deploys only from `main` and requires manual confirmation from an admin/team lead.
+### Workflow Stages
+1. **Trigger & Concurrency Control:** Runs automatically on pushes to `main`, `feat/**`, `fix/**`, and `chore/**`, as well as on pull requests targeting `main`.
+2. **Parallel Verification (`quality` & `build-and-test`):** Formatting, linting, TypeScript compilation, and test coverage execute simultaneously to give fast feedback.
+3. **Artifact Archival:** Coverage reports from `build-and-test` are uploaded as GitHub Actions artifacts with a 7-day retention window.
+4. **Release & Deployment (`main` only):** Once a PR is squash-merged into `main` and all gates pass, `deploy` packages the build and `release` runs `semantic-release` to tag the version, update `CHANGELOG.md`, and publish a GitHub Release.
 
 ---
 
-## 2. Key Decisions & Rationale
+## 2. Key Design Decisions & Trade-offs
 
-### Parallel vs Sequential Jobs
-I chose to run linting/formatting and tests in parallel because they don't depend on each other. If someone forgets a semicolon or has bad indentation, ESLint catches it in 15–20 seconds without having to wait for the test suite. 
+### Why Run Quality and Build/Test in Parallel?
+Code style checks (`prettier --check`, `eslint`) and compilation/testing (`tsc`, `jest --coverage`) have zero runtime dependency on each other. Running them on separate Ubuntu runners cuts total PR wait time roughly in half while keeping failure diagnostics clear.
 
-On the other hand, the build and packaging steps must be sequential. There is no reason to spend compute minutes building a Docker image if unit tests are failing. We only build if both linting and testing finish green.
+### Dependency Caching Strategy
+Both jobs use `actions/setup-node@v4` with `cache: "npm"`, keyed automatically on `package-lock.json`. Instead of caching `node_modules` directly (which can break across OS/runner updates or skip lifecycle hooks like Husky), caching the npm tarball store keeps `npm ci` deterministic and fast.
 
-### Caching Strategy
-We use `actions/setup-node@v4` with `cache: 'npm'`. This caches the global npm download cache (`~/.npm`) using the hash of `package-lock.json` as the cache key.
-- **Why not cache `node_modules` directly?** In my experience, caching `node_modules` can sometimes cause sneaky issues with native binaries or permissions across different runner environments. Caching the npm store and running `npm ci` gives us the best of both worlds: it's fast (downloads are local) and deterministic.
-- **Cache Invalidation:** As soon as someone adds or updates a package, `package-lock.json` changes, which creates a new cache key and pulls the fresh packages automatically.
+### Separating PR Verification from Release/Deploy
+Unmerged pull requests never trigger `deploy` or `release`. Only commits landing on `main` (via squash-merge) execute production packaging and `semantic-release`. The `release` job uses **Node.js 26** (required by `semantic-release@26`) and a repository admin token (`RENOVATE_TOKEN`) so automated release commits (`CHANGELOG.md`) can be pushed safely alongside branch protection rulesets.
 
-### Artifacts and Output Sharing
-Rather than compiling the React frontend and Node backend separately in multiple jobs, the `build` job does the complete compilation once. It produces the production bundle and saves it using `actions/upload-artifact@v4`.
-
-When `deploy-staging` or `deploy-production` runs, it downloads that exact zip artifact. This guarantees that what we tested on staging is byte-for-byte identical to what gets deployed to production.
-
-### Triggers & PR Safety
-- On a **Pull Request**, we run linting, tests, and a dry-run build. We never deploy from an unmerged PR branch because the code hasn't been reviewed or approved yet.
-- On a **Merge to develop**, we run all checks and auto-deploy to the staging environment so the team can verify features.
-- On a **Merge to main**, we deploy to production.
-
-### Failure Handling
-If any step fails (a test fails or ESLint throws an error), GitHub Actions immediately marks that job as failed and skips all downstream jobs (`build`, `deploy`). The branch protection rules on GitHub prevent the PR from being merged until the author fixes the issue and pushes a clean commit.
-
-### Production Protection & Secrets
-Production uses GitHub Environments (`environment: production`):
-1. **Required Reviewers:** At least one senior developer or tech lead must click "Approve and deploy" before the job starts.
-2. **Environment Secrets:** Production credentials (database connection strings, API keys) are restricted to the `production` environment so developer branches and pull requests cannot access them.
+### Automated Dependency Maintenance (Renovate)
+Rather than manually checking for outdated packages, `renovate.yml` runs weekly (plus manual `workflow_dispatch`) using `renovate.json`:
+- Minor/patch devDependency updates are grouped and configured for automerge once CI passes.
+- Major production updates (e.g., `zod` v4, `date-fns` v4) open isolated PRs labeled `major-update` and `needs-review` so breaking changes are caught by CI before merging.
 
 ---
 
-## 3. Real-World Scenarios
+## 3. Five Real-World Scenarios
 
-### Scenario 1: Tests now take 15 minutes. How would you reduce pipeline time?
-If test runtime balloons to 15 minutes, developer feedback loops slow down dramatically. I would tackle this with three practical steps:
-1. **Test Sharding:** Split the test suite across multiple parallel runners using Jest's `--shard` flag with a matrix strategy in GitHub Actions (for example, 4 parallel runners running `jest --shard=1/4`, `2/4`, etc.). This cuts the runtime down to under 4 minutes.
-2. **Split Fast Unit Tests from Slow Integration/E2E Tests:** Run unit tests (which take seconds) on every push and PR. Keep the slower end-to-end tests or browser tests for the merge step to `develop`/`main` or a nightly schedule.
-3. **Run Changed Tests First:** In pull requests, use `jest --onlyChanged` to run only the tests related to files touched in that specific branch before running the rest.
+### 1. Test suite grows to 15 minutes — how do we speed up feedback?
+- **Matrix Sharding:** Partition tests across multiple runners (`jest --shard=1/4` through `4/4` or `pytest -n auto` in Python/Pygame projects like `lab8-pygame`), reducing wall-clock duration by ~4×.
+- **Tiered Execution:** Run fast unit tests on every PR commit, and move heavy simulation/integration benchmarks to post-merge `main` runs or nightly schedules.
+- **Affected-Only Runs on PRs:** Run `jest --onlyChanged` on pull requests so only modules touched by the diff run immediately.
 
-### Scenario 2: The team adds a staging environment. How would the deployment flow change?
-We follow a Git Flow approach:
-- Developers branch off `develop` (e.g., `feat/add-booking-filters`).
-- When ready, they open a PR into `develop`. Once checks pass and the code is reviewed, it merges into `develop`.
-- Merging into `develop` automatically deploys to **Staging** and runs automated smoke tests against the live staging URL.
-- Once the staging build is verified by QA or the product team, a release PR is opened from `develop` into `main`. Merging into `main` is what triggers the **Production** deployment.
+### 2. Adding a Staging environment before Production
+- Introduce a `develop` (or `staging`) branch alongside `main`.
+- Feature branches (`feat/*`, `fix/*`) merge into `develop`, which auto-deploys to Staging for integration verification.
+- Opening and merging a release PR from `develop` → `main` triggers the Production deployment (gated by a GitHub Environment with required reviewer approval).
 
-### Scenario 3: A developer pushes several commits quickly. Should all pipeline runs execute?
-No, running every intermediate commit wastes GitHub Actions minutes and clogs up the runner queue.
+### 3. Multiple rapid commits pushed to the same PR
+- Add a workflow-level `concurrency` block:
+  ```yaml
+  concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  ```
+- Superseded PR runs cancel automatically so runner minutes aren't wasted on outdated commits, while `main` deployments/releases are never interrupted mid-flight.
 
-To fix this, I added a top-level `concurrency` rule:
-```yaml
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-```
-If a developer pushes commit `A`, and then 30 seconds later pushes commit `B`, GitHub Actions will automatically cancel the workflow for commit `A` and only run the latest commit `B`. The only exception is the `main` branch, where we let deployment jobs complete so production history remains consistent.
+### 4. Avoiding repeated `npm ci` overhead across jobs
+- Keeping `cache: "npm"` already eliminates network downloads.
+- If installation time still dominates, a single upstream `install` job can cache `node_modules` via `actions/cache` (keyed on `runner.os` + `hashFiles('package-lock.json')`) so downstream `quality`, `build-and-test`, and `deploy` jobs restore it in seconds.
 
-### Scenario 4: Dependency installation is repeated in several jobs. Is there a better approach?
-Yes. Running `npm ci` across 3 or 4 jobs means downloading and extracting packages repeatedly.
-1. The simplest and most reliable approach is what we have: `actions/setup-node@v4` with `cache: 'npm'`. This keeps the tarballs cached on the runner, so `npm ci` takes only ~5-8 seconds per job instead of a minute.
-2. If we wanted to go further, we could create an initial `setup` job that runs `npm ci` once and uses `actions/cache` to cache the entire `node_modules` folder keyed by `hashFiles('package-lock.json')`. Downstream jobs then restore `node_modules` directly without running npm at all.
-
-### Scenario 5: A deployment fails halfway through. How would you reduce the risk of a broken environment?
-A failed deployment should never leave users with a 502 error or corrupted data. I would protect against this using:
-1. **Blue/Green Deployments:** Instead of updating live containers in-place, we spin up the new version (Green) alongside the running version (Blue). We run a health-check (`GET /health`). If the health check responds with `200 OK`, we switch the reverse proxy / load balancer traffic to Green. If it fails, traffic remains on Blue and users notice nothing.
-2. **Safe Database Migrations (Expand/Contract):** Database schema changes must always be backward-compatible with the previous release. We add new columns without dropping old ones until the new code is stable.
-3. **Automated Rollback:** If the health-check fails within 2 minutes of deployment, the pipeline automatically issues a rollback command to restore the previous release container.
+### 5. Reducing blast radius if a deployment fails halfway
+- **Immutable Build Artifacts:** Build once, upload the artifact, and deploy the exact verified bundle—never rebuild during deploy.
+- **Blue/Green or Canary Rollout + Health Check:** Spin up the new instance alongside the active one, verify `/health` returns `200 OK`, and only then shift traffic. On failure, traffic stays on the healthy previous version with zero downtime.
