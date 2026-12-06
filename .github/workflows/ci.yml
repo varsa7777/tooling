@@ -92,3 +92,35 @@ jobs:
           echo "Deploying commit ${{ github.sha }} to production."
           echo "Deployed successfully."
 
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    needs: [quality, build-and-test]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    permissions:
+      contents: write # to create tags and Github releases
+      issues: write # to comment on issues when they are released
+      pull-requests: write # to comment on PRs when they are released
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # fetches the full git history
+          token: ${{ secrets.RENOVATE_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Release
+        run: npx semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RENOVATE_TOKEN || secrets.GITHUB_TOKEN }}
+
